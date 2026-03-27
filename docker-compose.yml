@@ -1,0 +1,131 @@
+services:
+  wazuh-manager:
+    # Use an explicit Wazuh tag to avoid 'latest' resolution issues
+    image: wazuh/wazuh:4.14.4
+    container_name: wazuh-manager
+    ports:
+      - "${WAZUH_MANAGER_AGENT_PORT}:1514/udp"
+      - "${WAZUH_MANAGER_ELASTIC_PORT}:1515/tcp"
+      - "${WAZUH_MANAGER_API_PORT}:55000/tcp"
+    volumes:
+      - wazuh_data:/var/ossec/data
+      - ./wazuh/config:/var/ossec/config:ro
+    environment:
+      - WAZUH_MANAGER_PASSWORD=${WAZUH_MANAGER_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL","curl -sSf http://127.0.0.1:${WAZUH_MANAGER_API_PORT}/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - soc-backend
+    sysctls:
+      vm.max_map_count: 262144
+
+  wazuh-dashboard:
+    # Match the dashboard tag to a released version
+    image: wazuh/wazuh-dashboard:4.14.4
+    container_name: wazuh-dashboard
+    depends_on:
+      - wazuh-manager
+    ports:
+      - "443:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://wazuh-manager:${WAZUH_MANAGER_API_PORT}
+    networks:
+      - soc-frontend
+      - soc-backend
+
+  suricata:
+    image: jasonish/suricata:latest
+    container_name: suricata
+    cap_add:
+      - NET_RAW
+    volumes:
+      - ./suricata/rules:/etc/suricata/rules:ro
+      - ./suricata/logs:/var/log/suricata
+    # Suricata needs access to host network interfaces to inspect traffic.
+    # Using host network removes Docker network isolation for this container.
+    network_mode: host
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "${GRAFANA_PORT}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+    networks:
+      - soc-frontend
+
+  cassandra:
+    image: cassandra:4.1
+    container_name: cassandra
+    environment:
+      - CASSANDRA_PASSWORD=${CASSANDRA_PASSWORD}
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+    networks:
+      - soc-backend
+
+  # thehive:
+  thehive:
+    # Use a published stable TheHive tag
+    image: thehiveproject/thehive:3.5.1-1
+    container_name: thehive
+    depends_on:
+      - cassandra
+    ports:
+      - "${THEHIVE_PORT}:9000"
+    volumes:
+      - thehive_data:/var/thehive/data
+      - ./thehive/config:/etc/thehive:ro
+    environment:
+      - THEHIVE_SECRET=${THEHIVE_SECRET}
+    networks:
+      - soc-backend
+
+  dvwa:
+    image: vulnerables/web-dvwa:latest
+    container_name: dvwa
+    ports:
+      - "8080:80"
+    environment:
+      - MYSQL_ROOT_PASSWORD=${DVWA_MYSQL_ROOT_PASSWORD}
+    volumes:
+      - dvwa_data:/var/www/html
+    networks:
+      - soc-frontend
+
+  ssh-test:
+    build:
+      context: ./ssh-test
+    container_name: ssh-test
+    ports:
+      - "2222:22"
+    environment:
+      - SSH_PASSWORD=${SSH_PASSWORD}
+    networks:
+      - soc-backend
+
+volumes:
+  wazuh_data:
+  grafana_data:
+  cassandra_data:
+  thehive_data:
+  dvwa_data:
+
+networks:
+  soc-frontend:
+    driver: bridge
+  soc-backend:
+    driver: bridge
+
+# Notes:
+# - Aucun secret n'est en dur ici : utilisez .env pour toutes les valeurs sensibles.
+# - Suricata a besoin d'un accès bas-niveau au réseau : nous utilisons `cap_add: NET_RAW`.
+# - Wazuh indexer peut nécessiter vm.max_map_count=262144 sur l'hôte (voir README).

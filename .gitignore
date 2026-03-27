@@ -1,0 +1,14 @@
+# Ignore local env files and logs
+.env
+.env.local
+.env.*.local
+/.vscode
+/node_modules
+/logs
+
+# Docker
+docker-compose.override.yml
+.env
+**/logs/
+**/.DS_Store
+.env.local
